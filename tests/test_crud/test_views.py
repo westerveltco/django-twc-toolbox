@@ -9,6 +9,8 @@ from django_tables2.views import SingleTableMixin
 from model_bakery import baker
 from neapolitan.views import Role
 
+from django_twc_toolbox.crud.views import TemplatePartialsMixin
+
 from .models import Bookmark
 from .views import BookmarkTableOrderedView
 from .views import BookmarkTableView
@@ -191,9 +193,75 @@ def test_get_template_names(htmx, enable_template_partials, expected, rf):
     )
     view.setup(request)
 
-    template_names = view.get_template_names()
+    if enable_template_partials:
+        with pytest.warns(DeprecationWarning, match="TemplatePartialsMixin"):
+            template_names = view.get_template_names()
+    else:
+        template_names = view.get_template_names()
 
     assert expected in template_names
+
+
+class PartialBookmarkView(TemplatePartialsMixin, BookmarkView):
+    pass
+
+
+def test_template_partials_mixin_htmx_list(rf):
+    request = rf.get(Role.LIST.maybe_reverse(BookmarkView))
+    request.htmx = True
+
+    view = PartialBookmarkView(role=Role.LIST, **Role.LIST.extra_initkwargs())
+    view.setup(request)
+
+    assert "neapolitan/object_list.html#object-list" in view.get_template_names()
+
+
+def test_template_partials_mixin_non_htmx(rf):
+    request = rf.get(Role.LIST.maybe_reverse(BookmarkView))
+    request.htmx = False
+
+    view = PartialBookmarkView(role=Role.LIST, **Role.LIST.extra_initkwargs())
+    view.setup(request)
+
+    template_names = view.get_template_names()
+    assert "neapolitan/object_list.html" in template_names
+    assert "neapolitan/object_list.html#object-list" not in template_names
+
+
+def test_template_partials_mixin_htmx_history_restore(rf):
+    request = rf.get(Role.LIST.maybe_reverse(BookmarkView))
+    request.htmx = SimpleNamespace(history_restore_request=True)
+
+    view = PartialBookmarkView(role=Role.LIST, **Role.LIST.extra_initkwargs())
+    view.setup(request)
+
+    template_names = view.get_template_names()
+    assert "neapolitan/object_list.html" in template_names
+    assert "neapolitan/object_list.html#object-list" not in template_names
+
+
+def test_template_partials_mixin_paginated_request(rf):
+    request = rf.get(f"{Role.LIST.maybe_reverse(BookmarkView)}?page=2")
+    request.htmx = True
+
+    view = PartialBookmarkView(role=Role.LIST, **Role.LIST.extra_initkwargs())
+    view.setup(request)
+
+    template_names = view.get_template_names()
+    assert "neapolitan/object_list.html" in template_names
+    assert "neapolitan/object_list.html#object-list" not in template_names
+
+
+def test_template_partials_mixin_non_list_role(rf):
+    request = rf.get("/")
+    request.htmx = True
+
+    view = PartialBookmarkView(role=Role.DETAIL, **Role.DETAIL.extra_initkwargs())
+    view.setup(request)
+
+    template_names = view.get_template_names()
+    assert "neapolitan/object_detail.html" in template_names
+    assert not any("#" in name for name in template_names)
 
 
 def test_get_template_names_no_htmx(rf):
@@ -222,7 +290,8 @@ def test_get_template_names_htmx_history_restore(rf):
     )
     view.setup(request)
 
-    template_names = view.get_template_names()
+    with pytest.warns(DeprecationWarning, match="TemplatePartialsMixin"):
+        template_names = view.get_template_names()
 
     assert "neapolitan/object_list.html" in template_names
     assert "neapolitan/object_list.html#object-list" not in template_names
