@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sys
+import warnings
 from collections.abc import Callable
 from typing import ClassVar
 from typing import Literal
@@ -26,6 +27,55 @@ else:  # pragma: no cover
 
 class HtmxHttpRequest(HttpRequest):
     htmx: HtmxDetails | None
+
+
+class TemplatePartialsMixin:
+    """Opt-in mixin for rendering HTMX list requests as template partials."""
+
+    list_partial: ClassVar[Literal["object-list"]] = "object-list"
+    role: Role
+    request: HtmxHttpRequest
+    kwargs: dict[str, object]
+    page_kwarg: str
+
+    def _get_partial_template_names(
+        self, template_names: list[str] | None
+    ) -> list[str] | None:
+        # only render the template partial if:
+        # - it's the list view
+        # - it's an HTMX request
+        # - it's not an HTMX history-restore request
+        # - it's not a paginated request
+        #
+        # On an htmx history-cache miss, htmx re-requests the URL with both
+        # `HX-Request: true` and `HX-History-Restore-Request: true`, then swaps the
+        # response into `<body>`. If we returned the bare `#object-list` partial here,
+        # the user would get a chrome-less, unstyled page (no `<head>`, CSS, etc.).
+        # So a history-restore request is treated like a non-htmx request and gets the
+        # full document template.
+        #
+        # Right now, our custom templates do not have support for rendering template partials when
+        # dealing with paginated lists. We could probably update it to add an `hx-target` to the
+        # pagination links, but for now we'll just render the entire template.
+        if (
+            self.role == Role.LIST
+            and getattr(self.request, "htmx", False)
+            and self.request.htmx
+            and not getattr(self.request.htmx, "history_restore_request", False)
+            and not self.kwargs.get(self.page_kwarg, None)  # pyright: ignore[reportAny]
+            and not self.request.GET.get(self.page_kwarg, None)
+            and template_names is not None
+        ):
+            return [
+                f"{template_name}#{self.list_partial}"
+                for template_name in template_names
+            ]
+
+        return template_names
+
+    def get_template_names(self) -> list[str] | None:
+        template_names = super().get_template_names()  # type: ignore[misc]
+        return self._get_partial_template_names(template_names)
 
 
 class CRUDView(NeapolitanCRUDView):
@@ -208,46 +258,16 @@ class CRUDView(NeapolitanCRUDView):
     def get_template_names(self):
         template_names = super().get_template_names()
 
-        # The logic below dealing with template partials was copied from a private
-        # project and enabled by default. This was fine for that project, but has been
-        # causing issues adopting `django_twc_project.crud.CRUDView` on some other projects.
-        # Enabling template partials by default was probably a *bit* premature, so this
-        # is now behind a flag to enable on a project-by-project basis until the kinks
-        # can be worked out.
         if not self.enable_template_partials:
             return template_names
 
-        # only render the template partial if:
-        # - it's the list view
-        # - it's an HTMX request
-        # - it's not an HTMX history-restore request
-        # - it's not a paginated request
-        #
-        # On an htmx history-cache miss, htmx re-requests the URL with both
-        # `HX-Request: true` and `HX-History-Restore-Request: true`, then swaps the
-        # response into `<body>`. If we returned the bare `#object-list` partial here,
-        # the user would get a chrome-less, unstyled page (no `<head>`, CSS, etc.).
-        # So a history-restore request is treated like a non-htmx request and gets the
-        # full document template.
-        #
-        # Right now, our custom templates do not have support for rendering template partials when
-        # dealing with paginated lists. We could probably update it to add an `hx-target` to the
-        # pagination links, but for now we'll just render the entire template.
-        if (
-            self.role == Role.LIST
-            and getattr(self.request, "htmx", False)
-            and self.request.htmx
-            and not getattr(self.request.htmx, "history_restore_request", False)
-            and not self.kwargs.get(self.page_kwarg, None)  # pyright: ignore[reportAny]
-            and not self.request.GET.get(self.page_kwarg, None)
-            and template_names is not None
-        ):
-            template_names = [
-                f"{template_name}#{self.list_partial}"
-                for template_name in template_names
-            ]
-
-        return template_names
+        warnings.warn(
+            "`CRUDView.enable_template_partials` is deprecated; inherit from "
+            "`TemplatePartialsMixin` instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return TemplatePartialsMixin._get_partial_template_names(self, template_names)  # type: ignore[arg-type]
 
     @classmethod
     @override
