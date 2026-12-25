@@ -48,18 +48,17 @@ class DatePaginator(Generic[_T], Paginator[_T]):
             **kwargs,
         )
 
-    @cached_property
-    def date_segments(self) -> list[tuple[datetime.date, datetime.date]]:
-        # Check if the object_list is empty.
-        exists = True
+    def _get_first_last_dates(
+        self,
+    ) -> tuple[datetime.date, datetime.date] | None:
         # Check for `exists()` first for performance, falling back in case it's not a QuerySet.
         if hasattr(self.object_list, "exists"):
             exists = self.object_list.exists()
-        elif not self.object_list:
-            exists = False
+        else:
+            exists = bool(self.object_list)
 
         if not exists:
-            return []
+            return None
 
         if isinstance(self.object_list, QuerySet):
             first_obj = self.object_list.first()
@@ -70,6 +69,29 @@ class DatePaginator(Generic[_T], Paginator[_T]):
 
         first_date = cast(datetime.date, getattr(first_obj, self.date_field))
         last_date = cast(datetime.date, getattr(last_obj, self.date_field))
+        return first_date, last_date
+
+    @cached_property
+    def min_date(self) -> datetime.date | None:
+        dates = self._get_first_last_dates()
+        if dates is None:
+            return None
+        return min(dates)
+
+    @cached_property
+    def max_date(self) -> datetime.date | None:
+        dates = self._get_first_last_dates()
+        if dates is None:
+            return None
+        return max(dates)
+
+    @cached_property
+    def date_segments(self) -> list[tuple[datetime.date, datetime.date]]:
+        dates = self._get_first_last_dates()
+        if dates is None:
+            return []
+
+        first_date, last_date = dates
 
         segments: list[tuple[datetime.date, datetime.date]] = []
         current_start_date = first_date
@@ -185,15 +207,11 @@ class DatePaginator(Generic[_T], Paginator[_T]):
         if self.count == 1:
             return True
 
-        if isinstance(self.object_list, QuerySet):
-            first_obj = self.object_list.first()
-            last_obj = self.object_list.last()
-        else:
-            first_obj = self.object_list[0]
-            last_obj = self.object_list[-1]
+        dates = self._get_first_last_dates()
+        if dates is None:
+            return True
 
-        first_date = getattr(first_obj, self.date_field)
-        last_date = getattr(last_obj, self.date_field)
+        first_date, last_date = dates
 
         return first_date < last_date
 

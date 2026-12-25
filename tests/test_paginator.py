@@ -364,6 +364,54 @@ class TestDatePaginator:
         with pytest.raises(TypeError):
             DatePaginator(objects, "date")
 
+    @pytest.mark.parametrize(
+        "model_data_queryset",
+        [
+            ModelClassParams(model_class=DateOrderableModel, number_of_days=90),
+            ModelClassParams(model_class=DateTimeOrderableModel, number_of_days=90),
+        ],
+        indirect=["model_data_queryset"],
+    )
+    def test_min_and_max_date(self, objects):
+        expected_min = min(obj.date for obj in objects)
+        expected_max = max(obj.date for obj in objects)
+
+        paginator = DatePaginator(objects, "date", datetime.timedelta(days=30))
+        assert paginator.min_date == expected_min
+        assert paginator.max_date == expected_max
+
+        if isinstance(objects, QuerySet):  # type: ignore[misc]
+            reversed_objects = objects.order_by("-date")
+        elif isinstance(objects, tuple):
+            reversed_objects = tuple(reversed(objects))
+        else:
+            reversed_objects = list(reversed(objects))
+
+        reversed_paginator = DatePaginator(
+            reversed_objects, "date", datetime.timedelta(days=30)
+        )
+        assert reversed_paginator.min_date == expected_min
+        assert reversed_paginator.max_date == expected_max
+
+    def test_min_and_max_date_single_entry(self, db):
+        today = timezone.now().date()
+        baker.make("dummy.DateOrderableModel", date=today)
+        queryset = DateOrderableModel.objects.all().order_by("date")
+        paginator = DatePaginator(queryset, "date", datetime.timedelta(days=30))
+
+        assert paginator.min_date == today
+        assert paginator.max_date == today
+
+    def test_min_and_max_date_empty(self):
+        empty_qs = DateOrderableModel.objects.none().order_by("date")
+        qs_paginator = DatePaginator(empty_qs, "date", datetime.timedelta(days=30))
+        assert qs_paginator.min_date is None
+        assert qs_paginator.max_date is None
+
+        list_paginator = DatePaginator([], "date", datetime.timedelta(days=30))
+        assert list_paginator.min_date is None
+        assert list_paginator.max_date is None
+
 
 class TestDatePaginatorInheritance:
     """
